@@ -49,6 +49,9 @@ const HIGHLIGHT_LANGUAGES = ['python', 'javascript', 'php', 'sql', 'bash', 'java
 const CONFETTI_COLORS = ['#1fc9b7', '#f2b138', '#ee8a6c', '#2f3a4a', '#4fb872', '#e5604f'];
 const ACCENT_BUTTON_COLOR = '#10a798';
 
+const PIPE_ROW = /^\s*\|.*\|\s*$/;
+const PIPE_SEPARATOR = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+
 const TIPS = [
     'Answer out loud first. If you cannot say it, you do not know it yet.',
     'Three sets turn a question into a habit. Spread them over different days.',
@@ -1127,7 +1130,7 @@ async function loadQuestions(topicId, forceReload) {
 
 /* ---------- rich answer helpers ---------- */
 
-const isRichHtml = text => /<(p|ul|ol|li|strong|em|h[123]|blockquote|br|pre)[^>]*>/i.test(text);
+const isRichHtml = text => /<(p|ul|ol|li|strong|em|h[123]|blockquote|br|pre|table|tr)[^>]*>/i.test(text);
 
 function splitIntoSentences(text) {
     const sentences = [];
@@ -1173,7 +1176,53 @@ function enhanceReadableSections(root) {
 const isBlankParagraph = paragraph => (paragraph.textContent || '').replace(/[\s\u00A0]/g, '').length === 0;
 const matchDashBullet = paragraph => (paragraph.textContent || '').match(/^([\u00A0]*)-\s*(.*)$/s);
 
+const splitPipeCells = line => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.replace(/&nbsp;|\u00A0/g, ' ').trim());
+
+function buildTableFromLines(lines, mapCell) {
+    const hasSeparator = lines.length > 1 && PIPE_SEPARATOR.test(lines[1]);
+    const aligns = hasSeparator ? splitPipeCells(lines[1]).map(cell => (/^:-+:$/.test(cell) ? 'center' : /-:$/.test(cell) ? 'right' : '')) : [];
+    const head = splitPipeCells(lines[0]);
+    const bodyLines = lines.slice(hasSeparator ? 2 : 1);
+    const cell = (tag, text, index) => `<${tag}${aligns[index] ? ` class="col-${aligns[index]}"` : ''}>${mapCell(text)}</${tag}>`;
+    const headRow = `<tr>${head.map((text, index) => cell('th', text, index)).join('')}</tr>`;
+    const bodyRows = bodyLines.map(line => `<tr>${splitPipeCells(line).map((text, index) => cell('td', text, index)).join('')}</tr>`).join('');
+    return `<div class="answer-table-wrap"><table><thead>${headRow}</thead><tbody>${bodyRows}</tbody></table></div>`;
+}
+
+const isPipeParagraph = node => node.tagName === 'P' && PIPE_ROW.test((node.textContent || '').replace(/\u00A0/g, ' '));
+
+function convertPipeTables(element) {
+    const children = Array.from(element.children);
+    let index = 0;
+    while (index < children.length) {
+        if (!isPipeParagraph(children[index])) { index++; continue; }
+        let end = index;
+        while (end < children.length && isPipeParagraph(children[end])) end++;
+        if (end - index >= 2) {
+            const rows = children.slice(index, end);
+            const lines = rows.map(row => row.innerHTML.replace(/<br\s*\/?>/gi, '').replace(/&nbsp;/g, ' '));
+            const holder = document.createElement('div');
+            holder.innerHTML = buildTableFromLines(lines, text => text);
+            element.insertBefore(holder.firstChild, rows[0]);
+            rows.forEach(row => row.remove());
+        }
+        index = end;
+    }
+}
+
+function wrapTables(root) {
+    root.querySelectorAll('table').forEach(table => {
+        if (table.parentElement && table.parentElement.classList.contains('answer-table-wrap')) return;
+        const wrapper = document.createElement('div');
+        wrapper.className = 'answer-table-wrap';
+        table.parentNode.insertBefore(wrapper, table);
+        wrapper.appendChild(table);
+    });
+}
+
 function normalizeRichAnswer(element) {
+    convertPipeTables(element);
+    wrapTables(element);
     const children = Array.from(element.children);
     let index = 0;
     while (index < children.length) {
@@ -1287,6 +1336,33 @@ function renderQuestionList() {
 
 /* ---------- reader ---------- */
 
+function buildPlainBlock(text) {
+    let html = '';
+    let buffer = [];
+    let run = [];
+    const flushText = () => {
+        const joined = buffer.join('\n').trim();
+        if (joined) html += `<p class="answer-paragraph">${escapeHtml(joined).replace(/\n/g, '<br>')}</p>`;
+        buffer = [];
+    };
+    const flushRun = () => {
+        if (run.length >= 2) {
+            flushText();
+            html += buildTableFromLines(run, escapeHtml);
+        } else {
+            buffer.push(...run);
+        }
+        run = [];
+    };
+    text.split('\n').forEach(line => {
+        if (PIPE_ROW.test(line)) run.push(line);
+        else { flushRun(); buffer.push(line); }
+    });
+    flushRun();
+    flushText();
+    return html;
+}
+
 function buildAnswerHtml(answer, language) {
     if (!answer) return '';
     if (isRichHtml(answer)) return `<div class="answer-content is-rich" data-language="${escapeHtml(language)}">${answer}</div>`;
@@ -1295,7 +1371,7 @@ function buildAnswerHtml(answer, language) {
         if (text.startsWith('```') || /^(def |class |import |from |SELECT |INSERT |UPDATE |function |<\?php)/.test(text)) {
             return `<pre class="answer-code">${escapeHtml(text.replace(/^```\w*\n?/, '').replace(/```$/, '').trim())}</pre>`;
         }
-        return `<p class="answer-paragraph">${escapeHtml(text).replace(/\n/g, '<br>')}</p>`;
+        return buildPlainBlock(text);
     }).join('');
     return `<div class="answer-content">${paragraphs}</div>`;
 }
@@ -1761,6 +1837,13 @@ function initAnswerEditor() {
                 ['clean'],
             ],
         },
+    });
+    const Delta = Quill.import('delta');
+    answerEditor.clipboard.addMatcher('TR', node => {
+        const cells = Array.from(node.children).map(cell => (cell.textContent || '').replace(/\s+/g, ' ').trim());
+        let text = '| ' + cells.join(' | ') + ' |\n';
+        if (Array.from(node.children).some(cell => cell.tagName === 'TH')) text += '| ' + cells.map(() => '---').join(' | ') + ' |\n';
+        return new Delta().insert(text);
     });
 }
 
