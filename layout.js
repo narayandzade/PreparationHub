@@ -100,3 +100,14 @@
   new MutationObserver(scheduleStrip).observe(byId('questionList'), { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
   renderStrip();
 })();
+
+(function (source) {
+  const version = source ? new URL(source).search : '';
+  const style = document.createElement('link');
+  style.rel = 'stylesheet';
+  style.href = 'spin.css' + version;
+  document.head.appendChild(style);
+  const script = document.createElement('script');
+  script.src = 'spin.js' + version;
+  document.body.appendChild(script);
+})(document.currentScript && document.currentScript.src);
