@@ -16,6 +16,9 @@
     'Say when you would not use this.',
     'Give your answer in under 60 seconds.',
   ];
+  const LEVEL_WEIGHT = { advanced: 5, intermediate: 3, beginner: 1 };
+  const levelOf = question => (LEVEL_WEIGHT[question.difficulty] ? question.difficulty : 'intermediate');
+  let clock = null;
   const session = { cards: 0, points: 0, combo: 0, note: '' };
 
   function score(mark, level) {
@@ -31,18 +34,47 @@
     } else if (session.combo >= 3) session.note = `${session.combo} nailed in a row!`;
   }
 
-  const byTopic = () => view.scope !== 'all';
-  const dataKey = () => (byTopic() ? DATA_KEY + '_topic' : DATA_KEY);
+  function weighted(items, weightOf) {
+    let ticket = Math.random() * items.reduce((sum, item) => sum + weightOf(item), 0);
+    return items.find(item => (ticket -= weightOf(item)) <= 0) || items[items.length - 1];
+  }
+
+  function pick(items) {
+    const levels = Object.keys(LEVEL_WEIGHT).filter(level => items.some(item => levelOf(item) === level));
+    const level = weighted(levels, name => LEVEL_WEIGHT[name]);
+    return weighted(items.filter(item => levelOf(item) === level), item => Math.max(0.5, priorityOf(item)));
+  }
+
+  function countDown() {
+    if (document.hidden || !view.id) return;
+    addStudySeconds(view.id, 1);
+    paintStudyMeter();
+  }
+
+  const byTopic = () => view.scope !== 'all' && view.scope !== 'focus';
+  const dataKey = () => (view.scope === 'focus' ? DATA_KEY + '_focus' : byTopic() ? DATA_KEY + '_topic' : DATA_KEY);
+  const isWeak = question => isDue(question) || ['missed', 'shaky'].includes(getConf(question.id).level) || isStarred(question.id);
 
   function setScope(mode, topicId) {
     const wanted = topicId || storage.get(TOPIC_KEY);
     const topic = topicOf(wanted) || state.topics[0];
-    view.scope = mode === 'topic' && topic ? String(topic.id) : 'all';
-    storage.set(MODE_KEY, byTopic() ? 'topic' : 'all');
+    view.scope = mode === 'focus' ? 'focus' : mode === 'topic' && topic ? String(topic.id) : 'all';
+    const current = byTopic() ? 'topic' : view.scope;
+    storage.set(MODE_KEY, current);
     if (byTopic()) storage.set(TOPIC_KEY, view.scope);
-    overlay.querySelectorAll('[data-spin="mode"]').forEach(button => button.classList.toggle('is-active', (button.dataset.mode === 'topic') === byTopic()));
-    paintTopics();
+    overlay.querySelectorAll('[data-spin="mode"]').forEach(button => button.classList.toggle('is-active', button.dataset.mode === current));
+    part('toggle').hidden = view.scope === 'focus';
+    if (view.scope === 'focus') part('topics').hidden = true;
     draw();
+  }
+
+  function focusPool() {
+    let data = load();
+    if (data.day !== getDayKey()) data = { seen: {}, first: data.first, rounds: {}, current: {}, day: getDayKey(), ids: [] };
+    data.ids = [...new Set([...(data.ids || []), ...allQuestions().filter(isWeak).map(question => String(question.id))])];
+    save(data);
+    const ids = new Set(data.ids);
+    return allQuestions().filter(question => ids.has(String(question.id)));
   }
 
   function nextTopic() {
@@ -60,7 +92,7 @@
   function offTopics() {
     try { return new Set(JSON.parse(storage.get(OFF_KEY)) || []); } catch (_) { return new Set(); }
   }
-  const pool = () => { if (byTopic()) return getQuestions(view.scope); const off = offTopics(); return allQuestions().filter(question => !off.has(String(question.topic_id))); };
+  const pool = () => { if (view.scope === 'focus') return focusPool(); if (byTopic()) return getQuestions(view.scope); const off = offTopics(); return allQuestions().filter(question => !off.has(String(question.topic_id))); };
   const isQuiz = () => storage.get(QUIZ_KEY) === '1';
 
   const overlay = document.createElement('div');
@@ -75,6 +107,7 @@
         <span class="spin-dice"><i class="bi bi-dice-5-fill"></i></span>
         <h2>Recall roulette</h2>
         <div class="spin-modes" role="group" aria-label="Cycle type">
+          <button type="button" data-spin="mode" data-mode="focus">Smart</button>
           <button type="button" data-spin="mode" data-mode="all">Mixed</button>
           <button type="button" data-spin="mode" data-mode="topic">By topic</button>
         </div>
@@ -89,24 +122,6 @@
   document.body.appendChild(overlay);
 
   const part = name => overlay.querySelector('.spin-' + name);
-
-  function addButton(parent, before, className, label) {
-    if (!parent) return;
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = className;
-    button.dataset.action = 'open-spin';
-    button.title = 'Random revision (R)';
-    button.innerHTML = `<i class="bi bi-dice-5-fill"></i>${label}`;
-    parent.insertBefore(button, before);
-  }
-
-  const mockTop = document.querySelector('.topbar-mock');
-  addButton(mockTop && mockTop.parentNode, mockTop, 'button spin-launch spin-launch-top', '<span class="button-label">Revise</span>');
-  const actions = document.querySelector('.dash-actions');
-  addButton(actions, actions && actions.children[1], 'button button-large spin-launch', 'Random revision');
-  const mockNav = document.querySelector('.mobile-nav [data-action="open-mock"]');
-  addButton(mockNav && mockNav.parentNode, mockNav, 'mobile-nav-button', '<span>Revise</span>');
 
   function paintTopics() {
     if (byTopic()) {
@@ -166,13 +181,14 @@
         <span class="is-done">${done} revised</span>
         <span class="is-skip">${skipped} skipped for next cycle</span>
         <span>${list.length - done - skipped} left</span>
+        ${Object.keys(LEVEL_WEIGHT).map(level => `<span class="difficulty-tag is-${level}">${list.filter(question => !data.seen[question.id] && levelOf(question) === level).length} ${level}</span>`).join('')}
         <button type="button" class="spin-reset" data-spin="reset"><i class="bi bi-arrow-counterclockwise"></i><span>Reset ${byTopic() ? 'topic cycle' : 'cycle'}</span></button>
       </div>`;
   }
 
   function draw() {
-    const data = load();
     const list = pool();
+    const data = load();
     const left = list.filter(question => !data.seen[question.id]);
     paintTopics();
     paintTrack(data);
@@ -183,7 +199,7 @@
       const skipped = list.filter(question => data.seen[question.id] === 's').length;
       part('body').innerHTML = list.length
         ? `<div class="spin-empty"><i class="bi bi-trophy-fill"></i><h3>Cycle complete</h3><p>${skipped ? `${plural(skipped, 'skipped question')} will come first in the next cycle.` : 'You revised every question without skipping.'}</p></div>`
-        : '<div class="spin-empty"><i class="bi bi-inbox"></i><p>No questions to draw. Open Topics and add at least one that has questions.</p></div>';
+        : `<div class="spin-empty"><i class="bi bi-inbox"></i><p>${view.scope === 'focus' ? 'Nothing is weak or due. Switch to Mixed to learn new questions.' : 'No questions to draw. Open Topics and add at least one that has questions.'}</p></div>`;
       part('foot').innerHTML = list.length ? '<button type="button" class="button button-primary button-large" data-spin="restart"><i class="bi bi-arrow-repeat"></i>Start next cycle</button>' : '';
       if (byTopic()) part('foot').insertAdjacentHTML('beforeend', '<button type="button" class="button button-soft button-large" data-spin="following"><i class="bi bi-arrow-right-circle"></i>Next topic</button>');
       return;
@@ -193,9 +209,7 @@
     const from = carried.length ? carried : left;
     let question = left.find(item => String(item.id) === String(data.current[view.scope]));
     if (!question) {
-      const weights = from.map(item => Math.max(0.5, priorityOf(item)));
-      let ticket = Math.random() * weights.reduce((sum, weight) => sum + weight, 0);
-      question = from.find((item, index) => (ticket -= weights[index]) <= 0) || from[from.length - 1];
+      question = pick(from);
       data.current[view.scope] = String(question.id);
       save(data);
     }
@@ -215,7 +229,7 @@
           <span class="reader-topic" style="--topic-color:${escapeHtml(topic?.color || '#1fc9b7')}"><i class="bi ${escapeHtml(topic?.icon || 'bi-folder')}"></i>${escapeHtml(topic?.name || '')}</span>
           <span class="difficulty-tag is-${escapeHtml(question.difficulty)}">${escapeHtml(question.difficulty)}</span>
           ${wasSkipped ? '<span class="reason-chip is-coral">Skipped last cycle</span>' : ''}
-          ${byTopic() ? '' : `<button type="button" class="spin-drop" data-spin="drop" data-id="${question.topic_id}"><i class="bi bi-dash-circle"></i>Leave out this topic</button>`}
+          ${view.scope !== 'all' ? '' : `<button type="button" class="spin-drop" data-spin="drop" data-id="${question.topic_id}"><i class="bi bi-dash-circle"></i>Leave out this topic</button>`}
         </div>
         <p class="spin-challenge"><i class="bi bi-bullseye"></i>${CHALLENGES[Math.floor(Math.random() * CHALLENGES.length)]}</p>
         <h3 class="spin-question">${escapeHtml(question.question)}</h3>
@@ -272,7 +286,7 @@
 
   function restart() {
     const data = load();
-    (byTopic() ? pool() : allQuestions()).forEach(question => {
+    (view.scope === 'all' ? allQuestions() : pool()).forEach(question => {
       const id = String(question.id);
       if (data.seen[id] === 's' && !data.first.includes(id)) data.first.push(id);
       delete data.seen[id];
@@ -292,7 +306,7 @@
       return;
     }
     const data = load();
-    const ids = (byTopic() ? pool() : allQuestions()).map(question => String(question.id));
+    const ids = (view.scope === 'all' ? allQuestions() : pool()).map(question => String(question.id));
     ids.forEach(id => { delete data.seen[id]; });
     data.first = data.first.filter(id => !ids.includes(id));
     delete data.rounds[view.scope];
@@ -302,21 +316,26 @@
     showToast('success', 'Cycle reset');
   }
 
-  function open() {
-    if (view.open || mock.active || document.body.classList.contains('modal-open')) return;
+  function open(mode) {
+    if (view.open || document.body.classList.contains('modal-open')) return;
     closePalette();
     closeRail();
     stopStudyTimer();
     view.open = true;
+    document.body.classList.add('spin-open');
     Object.assign(session, { cards: 0, points: 0, combo: 0, note: '' });
     part('topics').hidden = true;
     part('toggle').setAttribute('aria-expanded', 'false');
     overlay.hidden = false;
-    setScope(storage.get(MODE_KEY) || 'all', state.activeTopic ? String(state.activeTopic.id) : null);
+    clearInterval(clock);
+    clock = setInterval(countDown, 1000);
+    setScope(mode || storage.get(MODE_KEY) || 'all', state.activeTopic ? String(state.activeTopic.id) : null);
   }
 
   function close() {
     view.open = false;
+    document.body.classList.remove('spin-open');
+    clearInterval(clock);
     overlay.hidden = true;
     renderTopicList();
     refreshAggregates();
@@ -343,7 +362,8 @@
   };
 
   document.addEventListener('click', event => {
-    if (event.target.closest('[data-action="open-spin"]')) { open(); return; }
+    const trigger = event.target.closest('[data-action="open-spin"]');
+    if (trigger) { open(trigger.dataset.mode); return; }
     if (event.target === overlay) { close(); return; }
     const element = event.target.closest('[data-spin]');
     if (element) commands[element.dataset.spin]?.(element);
@@ -355,19 +375,21 @@
     }
   });
 
+  window.openSpin = open;
+
   window.addEventListener('keydown', event => {
     const target = event.target;
     const key = event.key.toLowerCase();
     const modified = event.ctrlKey || event.metaKey || event.altKey;
     if (!view.open) {
       const isTyping = ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable || target.closest?.('.CodeMirror');
-      const blocked = palette.open || mock.active || document.body.classList.contains('modal-open') || document.body.classList.contains('swal2-shown');
+      const blocked = palette.open || document.body.classList.contains('modal-open') || document.body.classList.contains('swal2-shown');
       if (key === 'r' && !modified && !isTyping && !blocked) { event.preventDefault(); open(); }
       return;
     }
     event.stopPropagation();
     if (key === 'escape') { close(); return; }
-    if (modified) return;
+    if (modified || event.repeat) return;
     if (key === ' ' && target.tagName !== 'BUTTON' && target.tagName !== 'INPUT') { if (!view.revealed) { event.preventDefault(); reveal(); } return; }
     if (key === 'n') resolve('r');
     else if (key === 'x') resolve('s');

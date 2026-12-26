@@ -25,8 +25,6 @@ const STORAGE_KEYS = {
     conf: 'prep_conf_',
     star: 'prep_star_',
     note: 'prep_note_',
-    mockBest: 'prep_mock_best',
-    mockRuns: 'prep_mock_runs',
 };
 
 const STATUS_NEXT = { new: 'reading', reading: 'done', done: 'new' };
@@ -60,7 +58,7 @@ const TIPS = [
     'Star the questions you dread. They jump the queue in your plan.',
     'Short sessions every day beat one long cram.',
     'Press Ctrl K to jump to any question, topic or action.',
-    'Run a mock interview to test recall under a timer.',
+    'Smart revision picks your due and weak questions across every topic.',
 ];
 
 const state = {
@@ -80,7 +78,6 @@ const state = {
 };
 
 const studyTimer = { questionId: null, intervalId: null, sessionSeconds: 0, tickCount: 0, estimateSeconds: 60 };
-const mock = { active: false, config: { scope: 'all', count: 5, seconds: 120, pick: 'smart' }, queue: [], index: 0, results: [], timerId: null, remaining: 0, revealed: false, startedAt: 0 };
 const palette = { open: false, items: [], index: 0 };
 
 let codeEditor = null;
@@ -130,7 +127,6 @@ function showToast(icon, title) {
 
 const isSplitView = () => window.matchMedia('(min-width: 900px)').matches;
 const isWideScreen = () => window.matchMedia('(min-width: 1200px)').matches;
-const shuffle = list => { const copy = list.slice(); for (let i = copy.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [copy[i], copy[j]] = [copy[j], copy[i]]; } return copy; };
 const startOfDay = value => { const date = new Date(value); date.setHours(0, 0, 0, 0); return date.getTime(); };
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
@@ -355,7 +351,8 @@ function priorityOf(question) {
     else if (conf === 'shaky') score += 2;
     else if (conf === 'nailed') score -= 1.5;
     if (isDue(question)) score += 2.5;
-    if (question.difficulty === 'advanced') score += 0.5;
+    if (question.difficulty === 'advanced') score += 2;
+    else if (question.difficulty === 'intermediate') score += 1;
     if (isStarred(question.id)) score += 2;
     return score;
 }
@@ -430,7 +427,7 @@ function stopStudyTimer() {
 }
 
 function tickStudyTimer() {
-    if (document.hidden || !studyTimer.questionId || mock.active) return;
+    if (document.hidden || !studyTimer.questionId) return;
     studyTimer.sessionSeconds++;
     studyTimer.tickCount++;
     addStudySeconds(studyTimer.questionId, 1);
@@ -905,6 +902,21 @@ function renderWeakTopics() {
         </button>`).join('');
 }
 
+function coachTips() {
+    const questions = allQuestions();
+    if (!questions.length) return [];
+    const tips = [];
+    const due = questions.filter(isDue).length;
+    const hard = questions.filter(question => question.difficulty === 'advanced' && statusOf(question) === 'new').length;
+    const weakest = state.topics
+        .filter(topic => getQuestions(topic.id).length)
+        .sort((a, b) => topicReadiness(a.id) - topicReadiness(b.id))[0];
+    if (due) tips.push(`Coach: ${plural(due, 'question')} due today. Start smart revision before learning anything new.`);
+    if (weakest) tips.push(`Coach: ${weakest.name} is your weakest topic at ${topicReadiness(weakest.id)}% ready.`);
+    if (hard) tips.push(`Coach: ${plural(hard, 'advanced question')} not started yet. Try one while you are fresh.`);
+    return tips;
+}
+
 function startTipRotation() {
     clearInterval(tipTimer);
     const tip = $('dashTip');
@@ -912,11 +924,12 @@ function startTipRotation() {
     const show = () => {
         tip.classList.remove('is-in');
         void tip.offsetWidth;
-        tip.textContent = TIPS[tipIndex % TIPS.length];
+        const tips = coachTips().concat(TIPS);
+        tip.textContent = tips[tipIndex % tips.length];
         tip.classList.add('is-in');
         tipIndex++;
     };
-    tipIndex = Math.floor(Math.random() * TIPS.length);
+    tipIndex = 0;
     show();
     tipTimer = setInterval(() => { if (!$('welcomeScreen').hidden) show(); }, 7000);
 }
@@ -1294,7 +1307,7 @@ function buildQuestionRow(question, number) {
 }
 
 function emptyMessage() {
-    if (state.smartFilter === 'due') return ['bi-check2-all', 'Nothing is due in this topic. Come back tomorrow or run a mock interview.'];
+    if (state.smartFilter === 'due') return ['bi-check2-all', 'Nothing is due in this topic. Come back tomorrow or try a random revision.'];
     if (state.smartFilter === 'starred') return ['bi-star', 'No starred questions here. Star the ones you dread and they jump the queue.'];
     if (state.smartFilter === 'weak') return ['bi-emoji-smile', 'No weak spots yet. Rate your recall after revealing an answer to build this list.'];
     return ['bi-inbox', 'No questions match these filters. Try a different status or level.'];
@@ -1706,21 +1719,6 @@ function openSearchResult(topicId, questionId) {
     selectTopic(topic, true);
 }
 
-function reviewDue() {
-    const due = allQuestions().filter(isDue);
-    if (!due.length) { showToast('success', 'Nothing due right now. Nice work.'); return; }
-    const counts = {};
-    due.forEach(question => { counts[question.topic_id] = (counts[question.topic_id] || 0) + 1; });
-    const topicId = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
-    const topic = topicOf(topicId);
-    if (!topic) return;
-    state.statusFilter = 'all';
-    state.difficultyFilter = 'all';
-    state.smartFilter = 'due';
-    saveOpenQuestion(topicId, null);
-    selectTopic(topic, true);
-}
-
 function toggleRail() {
     if (isWideScreen() && !state.focusMode) {
         if (state.railCollapsed) toggleRailCollapse();
@@ -2016,227 +2014,12 @@ window.addEventListener('appinstalled', () => {
     showToast('success', 'App installed');
 });
 
-/* ---------- mock interview ---------- */
-
-const mockScope = () => (state.activeTopic && mock.config.scope === 'topic' ? 'topic' : 'all');
-const mockPool = () => (mockScope() === 'topic' ? getQuestions(state.activeTopic.id) : allQuestions());
-
-function openMock() {
-    closePalette();
-    closeRail();
-    stopStudyTimer();
-    mock.active = true;
-    mock.config.scope = state.activeTopic ? 'topic' : 'all';
-    $('mockOverlay').hidden = false;
-    document.body.classList.add('mock-open');
-    renderMockSetup();
-}
-
-function closeMock() {
-    clearInterval(mock.timerId);
-    mock.timerId = null;
-    mock.active = false;
-    $('mockOverlay').hidden = true;
-    document.body.classList.remove('mock-open');
-    renderTopicList();
-    refreshAggregates();
-    if (!$('welcomeScreen').hidden) renderDashboard();
-    else if (!$('studyDesk').hidden && !state.isSearching && state.activeTopic) renderQuestionList();
-}
-
-function mockOptionGroup(label, key, options) {
-    const buttons = options.map(option => `<button type="button" class="segment${String(mock.config[key]) === String(option.v) ? ' is-active' : ''}" data-action="mock-config" data-key="${key}" data-value="${option.v}">${option.t}</button>`).join('');
-    return `<div class="mock-group"><span class="mock-group-label">${label}</span><div class="segmented" role="group" aria-label="${label}">${buttons}</div></div>`;
-}
-
-function renderMockSetup() {
-    const pool = mockPool();
-    const scopes = state.activeTopic
-        ? [{ v: 'topic', t: escapeHtml(state.activeTopic.name) }, { v: 'all', t: 'All topics' }]
-        : [{ v: 'all', t: 'All topics' }];
-    const best = storage.get(STORAGE_KEYS.mockBest);
-    const runs = parseInt(storage.get(STORAGE_KEYS.mockRuns)) || 0;
-    $('mockOverlay').innerHTML = `
-    <div class="mock-shell mock-setup" role="document">
-        <button type="button" class="mock-close" data-action="close-mock" aria-label="Close mock interview"><i class="bi bi-x-lg"></i></button>
-        <div class="mock-setup-head">
-            <span class="mock-badge"><i class="bi bi-mic-fill"></i></span>
-            <div>
-                <h2>Mock interview</h2>
-                <p>${plural(pool.length, 'question')} in scope. Answer each one out loud before you reveal it, then rate yourself honestly.</p>
-            </div>
-        </div>
-        <div class="mock-options">
-            ${mockOptionGroup('Scope', 'scope', scopes)}
-            ${mockOptionGroup('Questions', 'count', [{ v: 3, t: '3' }, { v: 5, t: '5' }, { v: 10, t: '10' }])}
-            ${mockOptionGroup('Time per question', 'seconds', [{ v: 60, t: '1 min' }, { v: 120, t: '2 min' }, { v: 180, t: '3 min' }])}
-            ${mockOptionGroup('Pick', 'pick', [{ v: 'smart', t: 'Weakest first' }, { v: 'random', t: 'Random' }])}
-        </div>
-        <div class="mock-setup-foot">
-            <span class="mock-best">${runs ? `Best score ${best || 0}% · ${plural(runs, 'run')}` : 'No runs yet'}</span>
-            <button type="button" class="button button-primary button-large" data-action="start-mock"${pool.length ? '' : ' disabled'}><i class="bi bi-play-fill"></i>Start interview</button>
-        </div>
-    </div>`;
-}
-
-function startMock() {
-    const pool = mockPool().slice();
-    if (!pool.length) return;
-    const ordered = mock.config.pick === 'smart'
-        ? pool.map(question => ({ question, score: priorityOf(question) + Math.random() * 0.8 })).sort((a, b) => b.score - a.score).map(item => item.question)
-        : shuffle(pool);
-    mock.queue = ordered.slice(0, Math.min(Number(mock.config.count), pool.length));
-    mock.index = 0;
-    mock.results = [];
-    showMockQuestion();
-}
-
-function showMockQuestion() {
-    clearInterval(mock.timerId);
-    const question = mock.queue[mock.index];
-    const topic = topicOf(question.topic_id);
-    const total = mock.queue.length;
-    mock.revealed = false;
-    mock.remaining = Number(mock.config.seconds);
-    mock.startedAt = Date.now();
-    const ticks = mock.queue.map((_, index) => `<i class="${index < mock.index ? 'is-done' : index === mock.index ? 'is-now' : ''}"></i>`).join('');
-    $('mockOverlay').innerHTML = `
-    <div class="mock-shell mock-run" role="document">
-        <header class="mock-head">
-            <span class="mock-count"><b>${mock.index + 1}</b> of ${total}</span>
-            <div class="mock-ticks" aria-hidden="true">${ticks}</div>
-            <button type="button" class="mock-close is-inline" data-action="close-mock" aria-label="End interview"><i class="bi bi-x-lg"></i></button>
-        </header>
-        <div class="mock-body">
-            <div class="mock-meta">
-                <span class="reader-topic" style="--topic-color:${escapeHtml(topic?.color || '#1fc9b7')}"><i class="bi ${escapeHtml(topic?.icon || 'bi-folder')}"></i>${escapeHtml(topic?.name || '')}</span>
-                <span class="difficulty-tag is-${escapeHtml(question.difficulty)}">${escapeHtml(question.difficulty)}</span>
-            </div>
-            <div class="mock-main">
-                <h2 class="mock-question">${escapeHtml(question.question)}</h2>
-                <div class="mock-timer" id="mockTimer" role="timer" aria-label="Time left">
-                    <svg viewBox="0 0 44 44" aria-hidden="true"><circle class="rt-track" cx="22" cy="22" r="18"></circle><circle class="rt-value" id="mockRing" cx="22" cy="22" r="18" pathLength="100" stroke-dasharray="100 100"></circle></svg>
-                    <b id="mockClock">${formatClock(mock.remaining)}</b>
-                </div>
-            </div>
-            <p class="mock-hint" id="mockHint">Say your answer out loud, as if the interviewer is in the room. Reveal when you are done.</p>
-            <div class="mock-answer" id="mockAnswer" hidden></div>
-        </div>
-        <footer class="mock-foot" id="mockFoot">
-            <button type="button" class="button button-primary button-large" data-action="mock-reveal"><i class="bi bi-eye"></i>Reveal answer<kbd>Space</kbd></button>
-        </footer>
-    </div>`;
-    mock.timerId = setInterval(tickMock, 1000);
-}
-
-function tickMock() {
-    if (document.hidden) { mock.startedAt += 1000; return; }
-    mock.remaining--;
-    paintMockTimer();
-    if (mock.remaining <= 0) mockReveal(true);
-}
-
-function paintMockTimer() {
-    const ring = $('mockRing');
-    const clock = $('mockClock');
-    if (!ring || !clock) return;
-    const percent = Math.max(0, (mock.remaining / Number(mock.config.seconds)) * 100);
-    ring.setAttribute('stroke-dasharray', `${percent} 100`);
-    clock.textContent = formatClock(Math.max(0, mock.remaining));
-    $('mockTimer').classList.toggle('is-low', mock.remaining <= 15);
-}
-
-function mockReveal(timedOut) {
-    if (mock.revealed || !mock.active || !mock.queue[mock.index]) return;
-    mock.revealed = true;
-    clearInterval(mock.timerId);
-    const question = mock.queue[mock.index];
-    const language = question.language || 'python';
-    const points = question.points?.length ? `<div class="mock-points"><h4 class="section-label"><i class="bi bi-lightbulb"></i>Key points</h4>${question.points.map(point => `<div class="key-point"><span class="key-point-text">${escapeHtml(point)}</span></div>`).join('')}</div>` : '';
-    const answer = $('mockAnswer');
-    answer.innerHTML = buildAnswerHtml(question.answer, language) + points;
-    answer.hidden = false;
-    answer.querySelectorAll('.answer-content.is-rich').forEach(normalizeRichAnswer);
-    highlightAnswerCode(answer);
-    $('mockHint').textContent = timedOut ? 'Time is up. Compare your spoken answer with this one.' : 'Compare your spoken answer with this one, then rate your recall.';
-    $('mockTimer')?.classList.add('is-stopped');
-    $('mockFoot').innerHTML = `<div class="recall-buttons is-mock">${Object.entries(CONF_META).map(([level, meta]) => `<button type="button" class="recall-btn is-${level}" data-action="mock-rate" data-level="${level}"><i class="bi ${meta.icon}"></i>${meta.label}<kbd>${meta.key}</kbd></button>`).join('')}</div>`;
-    bumpRead(question.id);
-}
-
-function mockRate(level) {
-    if (!mock.revealed || !CONF_META[level]) return;
-    const question = mock.queue[mock.index];
-    addStudySeconds(question.id, Math.min(600, Math.max(1, Math.round((Date.now() - mock.startedAt) / 1000))));
-    saveConf(question.id, level);
-    if (level === 'nailed') storage.set(STORAGE_KEYS.sets + question.id, String(getSets(question.id) + 1));
-    if (statusOf(question) === 'new') setStatus(question.id, 'reading');
-    mock.results.push({ question, level });
-    mock.index++;
-    if (mock.index >= mock.queue.length) showMockSummary(); else showMockQuestion();
-}
-
-function showMockSummary() {
-    clearInterval(mock.timerId);
-    const total = mock.results.length;
-    const score = total ? Math.round((mock.results.reduce((sum, item) => sum + CONF_META[item.level].weight, 0) / total) * 100) : 0;
-    const best = parseInt(storage.get(STORAGE_KEYS.mockBest)) || 0;
-    const isBest = score > best;
-    if (isBest) storage.set(STORAGE_KEYS.mockBest, String(score));
-    storage.set(STORAGE_KEYS.mockRuns, String((parseInt(storage.get(STORAGE_KEYS.mockRuns)) || 0) + 1));
-    const weak = mock.results.filter(item => item.level !== 'nailed');
-    const message = score >= 80 ? 'Interview sharp. Keep the streak going.' : score >= 50 ? 'Solid base. A few answers still wobble.' : 'Better to find the gaps here than in the room.';
-    $('mockOverlay').innerHTML = `
-    <div class="mock-shell mock-summary" role="document">
-        <button type="button" class="mock-close" data-action="close-mock" aria-label="Close"><i class="bi bi-x-lg"></i></button>
-        <div class="mock-score">
-            <div class="big-ring is-small"><svg viewBox="0 0 44 44" aria-hidden="true"><circle class="rr-track" cx="22" cy="22" r="18"></circle><circle class="rr-val" id="mockScoreRing" cx="22" cy="22" r="18" pathLength="100" stroke-dasharray="0 100"></circle></svg><div><b id="mockScoreNum">0</b><small>% score</small></div></div>
-            <div>
-                <h2>${message}</h2>
-                <p>${plural(total, 'question')} answered${isBest && total ? ' · New personal best' : ` · Best ${Math.max(best, score)}%`}</p>
-            </div>
-        </div>
-        <div class="mock-results">
-            ${mock.results.map((item, index) => `<div class="mock-result" style="--i:${index}"><span class="recall-dot is-${item.level}"><i class="bi ${CONF_META[item.level].icon}"></i></span><span class="mock-result-q">${escapeHtml(item.question.question)}</span><span class="reason-chip ${item.level === 'nailed' ? 'is-teal' : item.level === 'shaky' ? 'is-yellow' : 'is-red'}">${CONF_META[item.level].label}</span></div>`).join('')}
-        </div>
-        <div class="mock-setup-foot">
-            ${weak.length ? '<button type="button" class="button" data-action="mock-review-weak"><i class="bi bi-arrow-repeat"></i>Review weak answers</button>' : '<span class="mock-best">Every answer nailed</span>'}
-            <div class="mock-foot-actions"><button type="button" class="button button-ghost" data-action="mock-again"><i class="bi bi-arrow-clockwise"></i>Run again</button><button type="button" class="button button-primary" data-action="close-mock">Done</button></div>
-        </div>
-    </div>`;
-    requestAnimationFrame(() => requestAnimationFrame(() => $('mockScoreRing')?.setAttribute('stroke-dasharray', `${score} 100`)));
-    animateNumber($('mockScoreNum'), score, 1000);
-    if (score >= 80) setTimeout(() => burstConfetti(innerWidth / 2, innerHeight / 3, 70), 350);
-}
-
-function mockReviewWeak() {
-    const weak = mock.results.filter(item => item.level !== 'nailed');
-    if (!weak.length) return;
-    const topic = topicOf(weak[0].question.topic_id);
-    closeMock();
-    if (!topic) return;
-    state.statusFilter = 'all';
-    state.difficultyFilter = 'all';
-    state.smartFilter = 'weak';
-    saveOpenQuestion(topic.id, null);
-    selectTopic(topic, true);
-}
-
-function handleMockKey(event) {
-    if (event.key === 'Escape') { closeMock(); return; }
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (!mock.queue[mock.index] || !$('mockOverlay').querySelector('.mock-run')) return;
-    if (!mock.revealed && (event.key === ' ' || event.key === 'Enter')) { event.preventDefault(); mockReveal(false); return; }
-    const level = Object.keys(CONF_META).find(name => CONF_META[name].key === event.key);
-    if (level && mock.revealed) mockRate(level);
-}
-
 /* ---------- command palette ---------- */
 
 function paletteEntries() {
     const actions = [
-        { icon: 'bi-mic-fill', label: 'Start mock interview', hint: 'Practice under a timer', run: openMock },
-        { icon: 'bi-arrow-repeat', label: 'Review due questions', hint: 'Spaced review', run: reviewDue },
+        { icon: 'bi-lightning-charge-fill', label: 'Start smart revision', hint: 'Due and weak questions', run: () => window.openSpin?.('focus') },
+        { icon: 'bi-dice-5-fill', label: 'Random revision', hint: 'R', run: () => window.openSpin?.('all') },
         { icon: 'bi-speedometer2', label: 'Go to dashboard', hint: 'Plan and progress', run: goHome },
         { icon: 'bi-eye-slash', label: 'Toggle practice mode', hint: 'P', run: togglePracticeMode },
         { icon: 'bi-circle-half', label: 'Switch light or dark theme', hint: '', run: toggleTheme },
@@ -2338,19 +2121,6 @@ const clickActions = {
     'open-palette': () => openPalette(),
     'close-palette': (element, event) => { if (event.target === element) closePalette(); },
     'palette-pick': element => runPaletteItem(Number(element.dataset.index)),
-    'open-mock': () => openMock(),
-    'close-mock': () => closeMock(),
-    'start-mock': () => startMock(),
-    'mock-config': element => {
-        const key = element.dataset.key;
-        mock.config[key] = ['count', 'seconds'].includes(key) ? Number(element.dataset.value) : element.dataset.value;
-        renderMockSetup();
-    },
-    'mock-reveal': () => mockReveal(false),
-    'mock-rate': element => mockRate(element.dataset.level),
-    'mock-again': () => renderMockSetup(),
-    'mock-review-weak': () => mockReviewWeak(),
-    'review-due': () => reviewDue(),
     'refresh-plan': () => renderPlan(3),
     'open-plan': element => openSearchResult(element.dataset.topicId, element.dataset.id),
     'add-topic': () => openAddTopic(),
@@ -2427,7 +2197,6 @@ document.addEventListener('pointermove', event => {
 document.addEventListener('keydown', event => {
     const target = event.target;
     if (palette.open) { handlePaletteKey(event); return; }
-    if (mock.active) { handleMockKey(event); return; }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         if (!document.body.classList.contains('modal-open')) openPalette();
@@ -2453,7 +2222,6 @@ document.addEventListener('keydown', event => {
     else if (key === 'p' && state.selectedQuestionId) togglePracticeMode();
     else if (key === 'f' && state.activeTopic && isSplitView()) toggleFocusMode();
     else if (key === 'b' && isWideScreen()) toggleRailCollapse();
-    else if (key === 'm') openMock();
     else if (key === 's' && state.selectedQuestionId && !$('readerContent').hidden) toggleStar(state.selectedQuestionId);
     else if (key === 'n' && state.selectedQuestionId && $('noteInput')) { event.preventDefault(); $('noteInput').focus(); }
     else if (state.selectedQuestionId && !$('readerContent').hidden && !$('answerBlock')?.classList.contains('is-concealed')) {

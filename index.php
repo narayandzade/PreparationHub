@@ -108,7 +108,7 @@
 
       <div class="topbar-actions">
         <button class="tb-btn" type="button" data-action="open-palette" title="Command palette (Ctrl K)" aria-label="Open command palette"><i class="bi bi-command"></i></button>
-        <button class="button button-soft topbar-mock" type="button" data-action="open-mock" title="Mock interview (M)"><i class="bi bi-mic-fill"></i><span class="button-label">Mock interview</span></button>
+        <button class="button button-soft spin-launch spin-launch-top" type="button" data-action="open-spin" title="Random revision (R)"><i class="bi bi-dice-5-fill"></i><span class="button-label">Revise</span></button>
         <button class="button button-ghost install-button" id="installButton" type="button" data-action="install-app" title="Install this app on your device" hidden><i class="bi bi-download"></i><span class="button-label">Install</span></button>
         <div class="theme-switch" role="group" aria-label="Theme">
           <button class="theme-opt" type="button" data-action="set-theme" data-theme-value="light" aria-label="Light theme" title="Light"><i class="bi bi-sun-fill"></i></button>
@@ -130,8 +130,9 @@
               <h1 class="dash-title"><span class="welcome-marker">Say it out loud until it sticks.</span></h1>
               <p class="dash-tip" id="dashTip" aria-live="polite"></p>
               <div class="dash-actions">
-                <button class="button button-primary button-large" type="button" data-action="open-mock"><i class="bi bi-mic-fill"></i>Start mock interview</button>
-                <button class="button button-large" id="reviewDueBtn" type="button" data-action="review-due"><i class="bi bi-arrow-repeat"></i>Review due<span class="count-pill" id="dueCountPill">0</span></button>
+                <button class="button button-primary button-large" type="button" data-action="open-spin" data-mode="focus"><i class="bi bi-lightning-charge-fill"></i>Start smart revision</button>
+                <button class="button button-large spin-launch" type="button" data-action="open-spin" data-mode="all"><i class="bi bi-dice-5-fill"></i>Random revision</button>
+                <button class="button button-large" id="reviewDueBtn" type="button" data-action="open-spin" data-mode="focus"><i class="bi bi-arrow-repeat"></i>Review due<span class="count-pill" id="dueCountPill">0</span></button>
                 <button class="button button-ghost button-large" type="button" data-action="toggle-rail"><i class="bi bi-journals"></i>Browse topics</button>
               </div>
             </div>
@@ -189,7 +190,7 @@
             <span><kbd>P</kbd> practice</span>
             <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> rate recall</span>
             <span><kbd>S</kbd> star</span>
-            <span><kbd>M</kbd> mock interview</span>
+            <span><kbd>R</kbd> random revision</span>
           </p>
         </div>
       </section>
@@ -261,11 +262,10 @@
     <button class="mobile-nav-button" type="button" data-action="toggle-rail"><i class="bi bi-journals"></i><span>Topics</span></button>
     <button class="mobile-nav-button" type="button" data-action="focus-search"><i class="bi bi-search"></i><span>Search</span></button>
     <button class="mobile-nav-button mobile-nav-add" id="navAddQuestion" type="button" data-action="add-question" hidden><i class="bi bi-plus-lg"></i><span>Add</span></button>
-    <button class="mobile-nav-button" type="button" data-action="open-mock"><i class="bi bi-mic-fill"></i><span>Mock</span></button>
+    <button class="mobile-nav-button" type="button" data-action="open-spin"><i class="bi bi-dice-5-fill"></i><span>Revise</span></button>
   </div>
 </nav>
 
-<div class="mock" id="mockOverlay" hidden role="dialog" aria-modal="true" aria-label="Mock interview"></div>
 
 <div class="palette" id="palette" hidden role="dialog" aria-modal="true" aria-label="Command palette" data-action="close-palette">
   <div class="palette-box">

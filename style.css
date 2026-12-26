@@ -582,8 +582,7 @@ textarea.form-control { min-height: 42px; resize: vertical; }
 .confetti-piece { position: fixed; z-index: 99999; width: 8px; height: 12px; border-radius: 2px; pointer-events: none; animation: confetti-fall 1.5s cubic-bezier(.2, .7, .3, 1) forwards; }
 
 /* overlays stay out of the page flow even if theme.css is late or missing */
-.mock, .palette { position: fixed; inset: 0; }
-.mock { z-index: 2000; }
+.palette { position: fixed; inset: 0; }
 .palette { z-index: 3000; }
 .topic-rail.is-flash { animation: rail-flash .9s ease-out; }
 @keyframes rail-flash { 0%, 55% { box-shadow: inset 0 0 0 3px var(--teal), 2px 0 12px rgba(0,0,0,.12); } 100% { box-shadow: inset 0 0 0 3px transparent, 2px 0 12px rgba(0,0,0,.12); } }
@@ -685,7 +684,7 @@ textarea.form-control { min-height: 42px; resize: vertical; }
   .mobile-nav { display: block; }
   .topbar { gap: 8px; padding: 0 10px; }
   .study-meter, .search-box-key, .topbar-add-topic, .button-label, .toolbar-label, .install-button { display: none; }
-  .topbar-mock, .topbar-actions .button-primary { padding: 8px 11px; }
+  .topbar-actions .spin-launch, .topbar-actions .button-primary { padding: 8px 11px; }
   .search-box { max-width: none; margin-left: 0; }
   .question-list { padding-bottom: calc(var(--bottom-nav-height) + 28px); }
   .reader-toolbar { gap: 6px; padding: 8px 10px; }

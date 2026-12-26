@@ -2,7 +2,7 @@
   const body = document.body;
   const byId = id => document.getElementById(id);
   const PIN_KEY = 'prep_q_pinned';
-  const CLOSERS = new Set(['select-question', 'select-topic', 'go-home', 'open-plan', 'open-search-result', 'review-due', 'mock-review-weak']);
+  const CLOSERS = new Set(['select-question', 'select-topic', 'go-home', 'open-plan', 'open-search-result', 'open-spin']);
   let autoOpened = false;
   let frame = 0;
 
@@ -82,7 +82,7 @@
 
   document.addEventListener('keydown', event => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (body.classList.contains('palette-open') || body.classList.contains('mock-open')) return;
+    if (body.classList.contains('palette-open') || body.classList.contains('spin-open')) return;
     if (event.key === 'Escape') {
       if (isOpen()) setOpen(false);
       return;
