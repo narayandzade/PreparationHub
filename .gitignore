@@ -41,3 +41,8 @@ debug_backup.*
 *_backup.*
 *.bak
 *.tmp
+
+# Claude Code
+CLAUDE.md
+.claude/
+.mcp.json
