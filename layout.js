@@ -111,3 +111,6 @@
   script.src = 'spin.js' + version;
   document.body.appendChild(script);
 })(document.currentScript && document.currentScript.src);
+document.addEventListener('hide.bs.modal', event => {
+  if (event.target.contains(document.activeElement)) document.activeElement.blur();
+});
