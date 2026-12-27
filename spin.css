@@ -138,3 +138,7 @@
   .spin-topics:not([hidden]) { max-height: 55%; }
   .spin-topics:not([hidden]) ~ .spin-track { display: none; }
 }
+
+.spin-edit { display: inline-flex; align-items: center; gap: 5px; height: 30px; margin-left: auto; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--surface); color: var(--ink-2); font: 600 var(--fs-xs) var(--font-body); cursor: pointer; }
+.spin-edit:hover { border-color: var(--teal); color: var(--teal-text); }
+.spin-edit + .spin-drop { margin-left: 0; }

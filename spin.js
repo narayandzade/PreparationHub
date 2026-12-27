@@ -217,28 +217,37 @@
     render(question, data.first.includes(view.id));
   }
 
-  function render(question, wasSkipped) {
+  function render(question, wasSkipped, keep) {
     const topic = topicOf(question.topic_id);
     const language = question.language || 'python';
     const points = question.points?.length ? `<h4 class="section-label"><i class="bi bi-lightbulb"></i>Key points</h4><div class="key-points">${question.points.map(point => `<div class="key-point"><span class="key-point-text">${escapeHtml(point)}</span></div>`).join('')}</div>` : '';
     const code = question.code_example ? `<div class="code-window"><div class="code-window-bar"><span class="code-window-language">${escapeHtml(LANGUAGE_LABELS[language] || language)}</span><button type="button" class="copy-button" data-action="copy-code"><i class="bi bi-clipboard"></i>Copy</button></div><pre><code>${highlightCode(question.code_example, language)}</code></pre></div>` : '';
     const body = part('body');
+    if (!keep) view.challenge = CHALLENGES[Math.floor(Math.random() * CHALLENGES.length)];
     body.innerHTML = `
       <div class="spin-card" style="--topic-color:${escapeHtml(topic?.color || '#1fc9b7')}">
         <div class="spin-tags">
           <span class="reader-topic" style="--topic-color:${escapeHtml(topic?.color || '#1fc9b7')}"><i class="bi ${escapeHtml(topic?.icon || 'bi-folder')}"></i>${escapeHtml(topic?.name || '')}</span>
           <span class="difficulty-tag is-${escapeHtml(question.difficulty)}">${escapeHtml(question.difficulty)}</span>
           ${wasSkipped ? '<span class="reason-chip is-coral">Skipped last cycle</span>' : ''}
+          <button type="button" class="spin-edit" data-action="edit-question" data-id="${question.id}"><i class="bi bi-pencil"></i>Edit</button>
           ${view.scope !== 'all' ? '' : `<button type="button" class="spin-drop" data-spin="drop" data-id="${question.topic_id}"><i class="bi bi-dash-circle"></i>Leave out this topic</button>`}
         </div>
-        <p class="spin-challenge"><i class="bi bi-bullseye"></i>${CHALLENGES[Math.floor(Math.random() * CHALLENGES.length)]}</p>
+        <p class="spin-challenge"><i class="bi bi-bullseye"></i>${view.challenge}</p>
         <h3 class="spin-question">${escapeHtml(question.question)}</h3>
         <div class="spin-answer" hidden>${buildAnswerHtml(question.answer, language)}${points}${code}</div>
       </div>`;
     body.querySelectorAll('.answer-content.is-rich').forEach(normalizeRichAnswer);
     highlightAnswerCode(body);
-    body.scrollTop = 0;
+    body.scrollTop = keep ? keep.scroll : 0;
     body.focus({ preventScroll: true });
+
+    if (keep) {
+      view.revealed = keep.revealed;
+      part('answer').hidden = !keep.revealed;
+      paintFoot();
+      return;
+    }
 
     const dice = part('dice');
     dice.classList.remove('is-rolling');
@@ -265,6 +274,22 @@
     part('answer').hidden = false;
     bumpRead(view.id);
     paintFoot();
+  }
+
+  async function refreshCard(id) {
+    if (!view.open) return false;
+    const response = await apiRequest('get_question', 'GET', null, { id });
+    const question = findQuestion(id);
+    if (!response.success || !question) return false;
+    Object.assign(question, response.data);
+    getQuestions(question.topic_id).sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+    view.edited = true;
+    if (view.id === String(id)) {
+      const keep = { revealed: view.revealed, scroll: part('body').scrollTop };
+      paintTrack(load());
+      render(question, load().first.includes(view.id), keep);
+    }
+    return true;
   }
 
   function resolve(mark, level) {
@@ -322,6 +347,7 @@
     closeRail();
     stopStudyTimer();
     view.open = true;
+    view.edited = false;
     document.body.classList.add('spin-open');
     Object.assign(session, { cards: 0, points: 0, combo: 0, note: '' });
     part('topics').hidden = true;
@@ -340,6 +366,7 @@
     renderTopicList();
     refreshAggregates();
     if (!$('welcomeScreen').hidden) renderDashboard();
+    else if (view.edited && state.activeTopic && !state.isSearching) renderQuestionList();
     else if (state.selectedQuestionId && !$('readerContent').hidden) startStudyTimer(state.selectedQuestionId);
   }
 
@@ -364,7 +391,6 @@
   document.addEventListener('click', event => {
     const trigger = event.target.closest('[data-action="open-spin"]');
     if (trigger) { open(trigger.dataset.mode); return; }
-    if (event.target === overlay) { close(); return; }
     const element = event.target.closest('[data-spin]');
     if (element) commands[element.dataset.spin]?.(element);
   });
@@ -376,6 +402,7 @@
   });
 
   window.openSpin = open;
+  window.refreshSpinCard = refreshCard;
 
   window.addEventListener('keydown', event => {
     const target = event.target;
@@ -387,8 +414,9 @@
       if (key === 'r' && !modified && !isTyping && !blocked) { event.preventDefault(); open(); }
       return;
     }
+    const classes = document.body.classList;
+    if (classes.contains('modal-open') || (classes.contains('swal2-shown') && !classes.contains('swal2-toast-shown'))) return;
     event.stopPropagation();
-    if (key === 'escape') { close(); return; }
     if (modified || event.repeat) return;
     if (key === ' ' && target.tagName !== 'BUTTON' && target.tagName !== 'INPUT') { if (!view.revealed) { event.preventDefault(); reveal(); } return; }
     if (key === 'n') resolve('r');

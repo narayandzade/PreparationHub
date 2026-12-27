@@ -1776,13 +1776,13 @@ async function saveTopic() {
         return;
     }
     const response = await apiRequest('save_topic', 'POST', body);
-    bootstrap.Modal.getInstance($('topicModal'))?.hide();
-    if (response.success) {
-        showToast('success', response.message);
-        await refreshWorkspace();
-    } else {
+    if (!response.success) {
         Swal.fire({ icon: 'error', title: response.message, confirmButtonColor: ACCENT_BUTTON_COLOR });
+        return;
     }
+    bootstrap.Modal.getInstance($('topicModal'))?.hide();
+    showToast('success', response.message);
+    await refreshWorkspace();
 }
 
 async function deleteTopic(id) {
@@ -1939,14 +1939,15 @@ async function saveQuestion() {
         return;
     }
     const response = await apiRequest('save_question', 'POST', body);
-    bootstrap.Modal.getInstance($('questionModal'))?.hide();
-    if (response.success) {
-        if (body.id && state.activeTopic) saveOpenQuestion(state.activeTopic.id, body.id);
-        showToast('success', response.message);
-        await refreshWorkspace();
-    } else {
+    if (!response.success) {
         Swal.fire({ icon: 'error', title: response.message, confirmButtonColor: ACCENT_BUTTON_COLOR });
+        return;
     }
+    bootstrap.Modal.getInstance($('questionModal'))?.hide();
+    showToast('success', response.message);
+    if (body.id && await window.refreshSpinCard?.(body.id)) return;
+    if (body.id && state.activeTopic) saveOpenQuestion(state.activeTopic.id, body.id);
+    await refreshWorkspace();
 }
 
 async function deleteQuestion(id) {
